@@ -33,6 +33,11 @@ type Args struct {
 	Generate         *GenerateCmd        `arg:"subcommand:generate" help:"generates a configuration file for simple auth"`
 	Agent            *AgentCmd           `arg:"subcommand:agent" help:"starts the agent"`
 	AgentTest        *AgentTestCmd       `arg:"subcommand:agent-test" help:"tests an agent"`
+
+	OctoAPIServerURL      string `arg:"--octoapiserver-url,env:DOZZLE_OCTOAPISERVER_URL" default:"http://127.0.0.1:17000" help:"sets the url for connecting to the octo-apiserver"`
+	OctoAPIServerUsername string `arg:"--octoapiserver-username,env:DOZZLE_OCTOAPISERVER_USERNAME" help:"sets the username for connecting to the octo-apiserver"`
+	OctoAPIServerPassword string `arg:"--octoapiserver-password,env:DOZZLE_OCTOAPISERVER_PASSWORD" help:"sets the password for connecting to the octo-apiserver"`
+	AgentSyncInterval     int64  `arg:"--agent-sync-interval,env:DOZZLE_AGENT_SYNC_INTERVAL" default:"60" help:"sets the interval for syncing agents from the octo-apiserver"`
 }
 
 type HealthcheckCmd struct {

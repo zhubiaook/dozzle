@@ -23,6 +23,9 @@ type RetriableClientManager struct {
 	mu           sync.RWMutex
 	subscribers  *xsync.MapOf[context.Context, chan<- docker.Host]
 	timeout      time.Duration
+
+	// allAgents is a map of all agents that have been created
+	allAgents map[string]string
 }
 
 func NewRetriableClientManager(agents []string, timeout time.Duration, certs tls.Certificate, clients ...ClientService) *RetriableClientManager {
@@ -43,8 +46,10 @@ func NewRetriableClientManager(agents []string, timeout time.Duration, certs tls
 		}
 	}
 
+	allAgents := make(map[string]string)
 	failed := make([]string, 0)
 	for _, endpoint := range agents {
+		allAgents[endpoint] = ""
 		agent, err := agent.NewClient(endpoint, certs)
 		if err != nil {
 			log.Warn().Err(err).Str("endpoint", endpoint).Msg("error creating agent client")
@@ -65,6 +70,7 @@ func NewRetriableClientManager(agents []string, timeout time.Duration, certs tls
 			log.Warn().Str("host", host.Name).Str("id", host.ID).Msg("duplicate host with same ID found")
 		} else {
 			clientMap[host.ID] = NewAgentService(agent)
+			allAgents[endpoint] = host.ID
 		}
 	}
 
@@ -74,6 +80,7 @@ func NewRetriableClientManager(agents []string, timeout time.Duration, certs tls
 		certs:        certs,
 		subscribers:  xsync.NewMapOf[context.Context, chan<- docker.Host](),
 		timeout:      timeout,
+		allAgents:    allAgents,
 	}
 }
 
@@ -192,4 +199,69 @@ func (m *RetriableClientManager) LocalClients() []docker.Client {
 	}
 
 	return clients
+}
+
+func (m *RetriableClientManager) Create(agents []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	failed := make([]string, 0)
+	for _, endpoint := range agents {
+		if _, ok := m.allAgents[endpoint]; ok {
+			continue
+		}
+		m.allAgents[endpoint] = ""
+
+		agent, err := agent.NewClient(endpoint, m.certs)
+		if err != nil {
+			log.Warn().Err(err).Str("endpoint", endpoint).Msg("error creating agent client")
+			failed = append(failed, endpoint)
+			continue
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+		defer cancel()
+		host, err := agent.Host(ctx)
+		if err != nil {
+			log.Warn().Err(err).Str("endpoint", endpoint).Msg("error fetching host info for agent")
+			failed = append(failed, endpoint)
+			continue
+		}
+
+		m.clients[host.ID] = NewAgentService(agent)
+		m.allAgents[endpoint] = host.ID
+	}
+
+	m.failedAgents = append(m.failedAgents, failed...)
+}
+
+func (m *RetriableClientManager) Delete(agents []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, endpoint := range agents {
+		if _, ok := m.allAgents[endpoint]; !ok {
+			continue
+		}
+
+		hostID := m.allAgents[endpoint]
+		// delete the agent from failedAgents if it's there
+		if hostID == "" {
+			m.failedAgents = lo.Filter(m.failedAgents, func(agent string, _ int) bool {
+				return agent != endpoint
+			})
+			delete(m.allAgents, endpoint)
+			continue
+		}
+
+		delete(m.clients, hostID)
+		delete(m.allAgents, endpoint)
+	}
+}
+
+func (m *RetriableClientManager) ListAgents() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	return lo.Keys(m.allAgents)
 }
